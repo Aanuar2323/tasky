@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1.7
+
+ARG NODE_VERSION=22-bookworm-slim
+ARG PYTHON_VERSION=3.11-slim-bookworm
+
+FROM python:${PYTHON_VERSION} AS py-deps
+RUN pip install --no-cache-dir --quiet --upgrade pip \
+    && mkdir -p /opt/docsite
+COPY apps/api/docengine/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --quiet --target=/opt/docsite -r /tmp/requirements.txt
+
+FROM node:${NODE_VERSION} AS dev
+WORKDIR /app
+
+ENV NODE_ENV=development \
+    PORT=8787 \
+    WEB_PORT=3000 \
+    TASKY_API_BIND_HOST=0.0.0.0 \
+    HOSTNAME=0.0.0.0 \
+    STORAGE_ROOT=/app/storage \
+    HOME=/tmp \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PYTHONPATH=/app/apps/api/docengine:/opt/docsite \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        tini \
+        wget \
+        python3 \
+        libglib2.0-0 \
+        libxml2 \
+        libxslt1.1 \
+        libjpeg62-turbo \
+        libgl1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=py-deps /opt/docsite /opt/docsite
+
+COPY package.json package-lock.json ./
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/web/package.json ./apps/web/package.json
+
+RUN npm ci --include-workspace-root --ignore-scripts \
+    && npm cache clean --force \
+    && mkdir -p /app/apps/api/node_modules /app/apps/web/node_modules /app/apps/web/.next /app/storage \
+    && chown -R node:node /app /opt/docsite
+
+USER node
+
+EXPOSE 8787 3000
+
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["sh", "-c", "npx concurrently -n API,WEB -c cyan,magenta \"node --watch apps/api/src/index.js\" \"npx --workspace=apps/web next dev -H 0.0.0.0 -p ${WEB_PORT:-3000}\""]

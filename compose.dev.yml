@@ -1,0 +1,38 @@
+name: tasky-dev
+
+services:
+  tasky-dev:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dev
+    image: tasky:dev
+    container_name: tasky-dev
+    restart: unless-stopped
+    env_file:
+      - ./apps/api/.env
+    environment:
+      - NODE_ENV=development
+      - PORT=8787
+      - TASKY_API_BIND_HOST=0.0.0.0
+      - WEB_PORT=3000
+      - HOSTNAME=0.0.0.0
+      - STORAGE_ROOT=/app/storage
+      - CORS_ORIGIN=http://localhost:3000
+      - NEXT_PUBLIC_API_BASE_URL=http://localhost:8787
+      - WATCHPACK_POLLING=true
+    volumes:
+      - ./apps/api:/app/apps/api
+      - ./apps/web:/app/apps/web
+      - ./storage:/app/storage
+      - /app/apps/api/node_modules
+      - /app/apps/web/node_modules
+      - /app/apps/web/.next
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:8787:8787"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8787/health >/dev/null && wget -qO- http://127.0.0.1:3000/ >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
