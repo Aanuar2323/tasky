@@ -25,6 +25,7 @@ import fs from 'node:fs/promises';
 import {
   ensureProjectScaffold,
   ensureProjectScaffoldCached,
+  initialProjectCatalog,
   listDir,
   readTextFile,
   writeTextFile,
@@ -59,6 +60,10 @@ import { CONTEXT_EXTS, extractText } from './context/extract.js';
 import { listAreaContextFiles, listGeneratedFiles } from './context/project.js';
 import { parseStructuredResponse, normalizeFileGenerated } from './chat/protocol.js';
 import { runChat } from './chat/service.js';
+import { appendChatEntry, deleteChatHistory, readChatLog } from './context/history.js';
+import { assertWorkspaceReadable, initializeWorkspace, projectDirectory, syncWorkspace } from './persistence/workspace.js';
+import { assertStorageMode, getRemoteChat, remoteChatEnabled } from './persistence/supabase-chat.js';
+import { getRemoteCatalog } from './persistence/supabase-catalog.js';
 import { createSse } from './chat/sse.js';
 import { buildPreview, isPreviewablePath } from './preview.js';
 
@@ -139,16 +144,40 @@ async function readOptional(root, relPath) {
   }
 }
 
+function workspaceRoot(id) {
+  return remoteChatEnabled() ? safeJoin(projectDirectory(), id) : projectRoot({ userId: USER_ID, projectId: id });
+}
+
 async function projectFor(req) {
-  const root = projectRoot({ userId: USER_ID, projectId: req.params.id });
-  await ensureProjectScaffoldCached(root);
+  const root = workspaceRoot(req.params.id);
+  if (remoteChatEnabled()) {
+    assertWorkspaceReadable(root);
+    const catalog = await getRemoteCatalog().getAreas(req.params.id);
+    if (!catalog) throw Object.assign(new Error('Proyecto no encontrado.'), { code: 'ENOENT' });
+    await ensureProjectScaffold(root, { catalog });
+  } else {
+    await ensureProjectScaffoldCached(root);
+  }
   return root;
 }
 
 async function loadAreasConfig(root) {
-  const parsed = JSON.parse(await readTextFile(root, 'info/areas.json'));
+  const parsed = remoteChatEnabled()
+    ? await getRemoteCatalog().getAreas(path.basename(root))
+    : JSON.parse(await readTextFile(root, 'info/areas.json'));
+  if (!parsed) throw Object.assign(new Error('Proyecto no encontrado.'), { code: 'ENOENT' });
   const areas = Array.isArray(parsed?.areas) ? parsed.areas : [];
   return { parsed, areas };
+}
+
+async function saveAreasConfig(root, catalog) {
+  if (remoteChatEnabled()) return getRemoteCatalog().saveAreas(path.basename(root), catalog);
+  return writeTextFile(root, 'info/areas.json', JSON.stringify(catalog, null, 2));
+}
+
+function catalogPath(root, relative) {
+  const filename = path.relative(root, safeJoin(root, relative)).split(path.sep).join('/');
+  return ['info/areas.json', 'info/name.txt'].includes(filename) ? filename : null;
 }
 
 function areaExists(areas, areaId) {
@@ -365,8 +394,9 @@ app.patch('/api/model', async (req, res) => {
    ========================================================== */
 
 app.get('/api/projects', async (_req, res) => {
+  if (remoteChatEnabled()) return res.json({ projects: await getRemoteCatalog().listProjects() });
   await ensureRoot();
-  const dir = path.join(getStorageRoot(), 'users', USER_ID, 'projects');
+  const dir = projectDirectory();
   await fs.mkdir(dir, { recursive: true });
   const entries = await fs.readdir(dir, { withFileTypes: true });
   res.json({ projects: entries.filter((e) => e.isDirectory() && isValidId(e.name)).map((e) => ({ id: e.name })) });
@@ -375,9 +405,16 @@ app.get('/api/projects', async (_req, res) => {
 app.post('/api/projects', async (req, res) => {
   const body = z.object({ name: z.string().min(1).max(80).optional() }).parse(req.body ?? {});
   const id = nanoid(10);
-  const root = projectRoot({ userId: USER_ID, projectId: id });
-  await ensureProjectScaffold(root);
-  if (body.name) await writeTextFile(root, 'info/name.txt', body.name);
+  const root = workspaceRoot(id);
+  if (remoteChatEnabled()) {
+    const catalog = initialProjectCatalog();
+    await getRemoteCatalog().createProject(id, body.name, catalog);
+    await ensureProjectScaffold(root, { catalog });
+    await syncWorkspace(root);
+  } else {
+    await ensureProjectScaffold(root);
+    if (body.name) await writeTextFile(root, 'info/name.txt', body.name);
+  }
   res.json({ id });
 });
 
@@ -396,20 +433,35 @@ app.get('/api/projects/:id/tree', async (req, res) => {
 
 app.get('/api/projects/:id/file', async (req, res) => {
   const root = await projectFor(req);
-  res.json({ content: await readTextFile(root, String(req.query.path ?? '')) });
+  const relative = String(req.query.path ?? '');
+  if (remoteChatEnabled() && catalogPath(root, relative)) {
+    const content = catalogPath(root, relative) === 'info/areas.json'
+      ? JSON.stringify((await loadAreasConfig(root)).parsed, null, 2)
+      : await getRemoteCatalog().getProjectName(req.params.id);
+    return res.json({ content });
+  }
+  res.json({ content: await readTextFile(root, relative) });
 });
 
 app.post('/api/projects/:id/file', async (req, res) => {
   const body = z.object({ path: z.string().min(1), content: z.string() }).parse(req.body ?? {});
   const root = await projectFor(req);
+  if (remoteChatEnabled() && catalogPath(root, body.path)) {
+    return res.status(409).json({ error: 'Usa el catálogo de proyectos o áreas para cambiar estos datos.' });
+  }
   await writeTextFile(root, body.path, body.content);
+  await syncWorkspace(root);
   res.json({ ok: true });
 });
 
 app.delete('/api/projects/:id/file', async (req, res) => {
   const body = z.object({ path: z.string().min(1) }).parse(req.body ?? {});
   const root = await projectFor(req);
+  if (remoteChatEnabled() && catalogPath(root, body.path)) {
+    return res.status(409).json({ error: 'Usa el catálogo de proyectos o áreas para cambiar estos datos.' });
+  }
   await deletePath(root, body.path);
+  await syncWorkspace(root);
   res.json({ ok: true });
 });
 
@@ -426,15 +478,15 @@ const areaSchema = z.object({
 
 app.get('/api/projects/:id/areas', async (req, res) => {
   const root = await projectFor(req);
-  res.json(JSON.parse(await readTextFile(root, 'info/areas.json')));
+  res.json((await loadAreasConfig(root)).parsed);
 });
 
 app.put('/api/projects/:id/areas', async (req, res) => {
   const body = areaSchema.parse(req.body ?? {});
-  const root = projectRoot({ userId: USER_ID, projectId: req.params.id });
-  await ensureProjectScaffold(root);
-  await writeTextFile(root, 'info/areas.json', JSON.stringify(body, null, 2));
-  await ensureProjectScaffold(root);
+  const root = await projectFor(req);
+  await saveAreasConfig(root, body);
+  await ensureProjectScaffold(root, { catalog: remoteChatEnabled() ? body : undefined });
+  await syncWorkspace(root);
   res.json({ ok: true });
 });
 
@@ -447,9 +499,9 @@ app.delete('/api/projects/:id/chat', async (req, res) => {
     const chats = (a.chats ?? []).filter((c) => c.id !== body.chatId);
     return { ...a, chats, activeChatId: a.activeChatId === body.chatId ? (chats[0]?.id ?? 'c1') : a.activeChatId };
   });
-  await writeTextFile(root, 'info/areas.json', JSON.stringify(cfg, null, 2));
-  await deletePath(root, `chat/areas/${body.areaId}/${body.chatId}.jsonl`);
-  await deletePath(root, `chat/areas/${body.areaId}/${body.chatId}.summary.json`);
+  if (!remoteChatEnabled()) await deleteChatHistory(root, body.areaId, body.chatId);
+  await saveAreasConfig(root, cfg);
+  await syncWorkspace(root);
   res.json({ ok: true });
 });
 
@@ -460,9 +512,10 @@ app.delete('/api/projects/:id/area', async (req, res) => {
   const next = areas.filter((a) => a.id !== body.areaId);
   cfg.areas = next;
   cfg.activeAreaId = cfg.activeAreaId === body.areaId ? (next[0]?.id ?? 'a1') : cfg.activeAreaId;
-  await writeTextFile(root, 'info/areas.json', JSON.stringify(cfg, null, 2));
-  await deletePath(root, `chat/areas/${body.areaId}`);
-  await deletePath(root, `ai/layer2/areas/${body.areaId}`);
+  if (!remoteChatEnabled()) await deleteChatHistory(root, body.areaId);
+  await saveAreasConfig(root, cfg);
+  if (!remoteChatEnabled()) await deletePath(root, `ai/layer2/areas/${body.areaId}`);
+  await syncWorkspace(root);
   res.json({ ok: true });
 });
 
@@ -472,6 +525,7 @@ app.post('/api/projects/:id/upload', upload.single('file'), async (req, res) => 
   if (!relDir) return res.status(400).json({ error: 'Carpeta de destino no permitida' });
   const root = await projectFor(req);
   const saved = await saveUploadedFile(root, relDir, req.file.originalname, req.file.buffer, req.file.mimetype);
+  await syncWorkspace(root);
   return res.json({ ok: true, path: saved.path, name: saved.name });
 });
 
@@ -529,7 +583,8 @@ app.post('/api/projects/:id/generate', async (req, res) => {
     }
     const relPath = path.relative(root, result.filePath).split(path.sep).join(path.posix.sep);
     const file = { path: relPath, filename: result.filename, type: body.type };
-    await appendJsonl(safeJoin(root, `chat/areas/${body.areaId}/${body.chatId}.jsonl`), {
+    await syncWorkspace(root);
+    await appendChatEntry(root, body.areaId, body.chatId, {
       id: nanoid(12), ts: Date.now(), role: 'system', type: 'file_generated', content: `Archivo generado: ${result.filename}`, file, areaId: body.areaId,
     });
     return res.json({ ok: true, file });
@@ -574,6 +629,7 @@ app.post('/api/projects/:id/add-to-history', async (req, res) => {
   await appendJsonl(path.join(root, 'chat', 'history.jsonl'), {
     ts: Date.now(), action: 'add_to_history', from: body.filePath, to: destRel, areaId: body.areaId, filename: destName, summary: body.summary ?? null,
   });
+  await syncWorkspace(root);
   return res.json({ ok: true, historyPath: destRel });
 });
 
@@ -638,6 +694,7 @@ app.put('/api/projects/:id/rules', async (req, res) => {
   }
   const relPath = body.areaId ? `ai/layer2/areas/${body.areaId}/${AREA_RULES_FILE}` : 'rules.md';
   await writeTextFile(root, relPath, body.markdown);
+  await syncWorkspace(root);
   return res.json({ ok: true });
 });
 
@@ -647,6 +704,7 @@ app.post('/api/projects/:id/tasks', async (req, res) => {
   const safeTitle = body.title.replace(/[^a-zA-Z0-9-_ ]/g, '').trim().replace(/\s+/g, '_');
   const rel = path.posix.join('tasks', 'inbox', `${Date.now()}_${safeTitle || 'task'}.md`);
   await writeTextFile(root, rel, `# ${body.title}\n\n${body.body ?? ''}\n`);
+  await syncWorkspace(root);
   res.json({ taskPath: rel });
 });
 
@@ -659,6 +717,7 @@ app.post('/api/projects/:id/complete', async (req, res) => {
   const dest = `tasks/history/${path.posix.basename(body.taskPath)}`;
   await movePath(root, body.taskPath, dest);
   await appendJsonl(path.join(root, 'chat', 'history.jsonl'), { ts: Date.now(), action: 'complete', from: body.taskPath, to: dest, note: body.note ?? null });
+  await syncWorkspace(root);
   return res.json({ ok: true, movedTo: dest });
 });
 
@@ -674,15 +733,7 @@ app.get('/api/projects/:id/chatlog', async (req, res) => {
   const root = await projectFor(req);
   const { areas } = await loadAreasConfig(root);
   if (!chatExists(areas, areaId, chatId)) return res.status(404).json({ error: 'areaId/chatId not found' });
-  try {
-    const raw = await readTextFile(root, `chat/areas/${areaId}/${chatId}.jsonl`);
-    const entries = raw.split(/\r?\n/).filter(Boolean).map((l) => {
-      try { return JSON.parse(l); } catch { return null; }
-    }).filter(Boolean);
-    return res.json({ entries });
-  } catch {
-    return res.json({ entries: [] });
-  }
+  return res.json({ entries: await readChatLog(root, areaId, chatId) });
 });
 
 const chatSchema = z.object({
@@ -813,6 +864,7 @@ app.use((err, _req, res, _next) => {
   if (err instanceof z.ZodError) {
     return res.status(400).json({ error: 'Datos inválidos', issues: err.issues.map((i) => `${i.path.join('.')}: ${i.message}`) });
   }
+  if (['TASKY_CHAT_STORAGE_UNAVAILABLE', 'TASKY_CATALOG_UNAVAILABLE'].includes(err?.code)) return res.status(503).json({ error: err.message });
   if (err?.message === 'Invalid path') return res.status(400).json({ error: 'Ruta inválida' });
   if (err?.code === 'ENOENT') return res.status(404).json({ error: 'No encontrado' });
   if (err?.code === 'LIMIT_FILE_SIZE' || err?.type === 'entity.too.large') return res.status(413).json({ error: 'Archivo demasiado grande' });
@@ -825,9 +877,13 @@ app.use((err, _req, res, _next) => {
    Inicio
    ========================================================== */
 
+assertStorageMode();
+if (remoteChatEnabled()) getRemoteChat(); // Validar configuración sin leer secretos en logs.
 await ensureRoot();
+await initializeWorkspace();
 
-const server = app.listen(PORT, () => {
+const bind = process.env.TASKY_API_BIND_HOST;
+const server = app.listen({ port: PORT, host: bind || (remoteChatEnabled() ? '127.0.0.1' : undefined) }, () => {
   console.log(`API listening on http://localhost:${PORT}`);
 });
 

@@ -18,3 +18,5 @@ __pycache__/
 
 # internal dev context
 AGENTS.md
+# Supabase CLI local state
+supabase/.temp/

@@ -9,6 +9,9 @@
  *    los chats del área (cubre archivos anteriores a los sidecars).
  */
 
+import { getRemoteCatalog } from '../persistence/supabase-catalog.js';
+import { remoteChatEnabled } from '../persistence/supabase-chat.js';
+import { listAreaChatLogs } from './history.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -102,7 +105,7 @@ async function readOptional(root, rel) {
 export async function loadProjectContext(root, areaId, areas) {
   const area = (areas ?? []).find((a) => a?.id === areaId);
   const [name, summary, areaSummary, areaRules, globalRules, layer1, layer3] = await Promise.all([
-    readOptional(root, 'info/name.txt'),
+    remoteChatEnabled() ? getRemoteCatalog().getProjectName(path.basename(root)) : readOptional(root, 'info/name.txt'),
     readOptional(root, 'ai/layer2/summary.md'),
     readOptional(root, `ai/layer2/areas/${areaId}/${AREA_SUMMARY_FILE}`),
     readOptional(root, `ai/layer2/areas/${areaId}/${AREA_RULES_FILE}`),
@@ -111,7 +114,7 @@ export async function loadProjectContext(root, areaId, areas) {
     readOptional(root, 'ai/layer3/qa.md'),
   ]);
   return {
-    projectName: name.trim(),
+    projectName: (name ?? '').trim(),
     areaName: area?.name ?? areaId,
     summary: cleanSummary(summary),
     areaSummary: cleanSummary(areaSummary),
@@ -158,35 +161,27 @@ export async function listGeneratedFiles(root, { areaId, limit = 40 } = {}) {
     }
   } catch { /* sin sidecars todavía */ }
 
-  try {
-    const chatDir = safeJoin(root, `chat/areas/${areaId}`);
-    for (const name of await fs.readdir(chatDir)) {
-      if (!name.endsWith('.jsonl')) continue;
-      const raw = await fs.readFile(path.join(chatDir, name), 'utf8');
-      for (const line of raw.split('\n')) {
-        if (!line.includes('"file')) continue;
-        let entry;
-        try { entry = JSON.parse(line); } catch { continue; }
-        const list = Array.isArray(entry?.files) && entry.files.length ? entry.files : (entry?.file ? [entry.file] : []);
-        for (const f of list) {
-          const rel = String(f?.url ?? f?.path ?? '');
-          const filename = f?.name ?? f?.filename ?? path.posix.basename(rel);
-          if (!rel.startsWith('files/') || found.has(rel)) continue;
-          let abs;
-          try { abs = safeJoin(root, rel); } catch { continue; }
-          if (!(await exists(abs))) continue;
-          found.set(rel, {
-            path: rel,
-            filename,
-            type: f?.type ?? path.extname(filename).slice(1),
-            summary: f?.summary ?? null,
-            createdAt: entry.ts ? new Date(entry.ts).toISOString() : null,
-            chatId: name.replace(/\.jsonl$/, ''),
-          });
-        }
-      }
+  for (const { chatId, entries } of await listAreaChatLogs(root, areaId)) {
+    for (const entry of entries) {
+    const list = Array.isArray(entry?.files) && entry.files.length ? entry.files : (entry?.file ? [entry.file] : []);
+    for (const f of list) {
+      const rel = String(f?.url ?? f?.path ?? '');
+      const filename = f?.name ?? f?.filename ?? path.posix.basename(rel);
+      if (!rel.startsWith('files/') || found.has(rel)) continue;
+      let abs;
+      try { abs = safeJoin(root, rel); } catch { continue; }
+      if (!(await exists(abs))) continue;
+      found.set(rel, {
+        path: rel,
+        filename,
+        type: f?.type ?? path.extname(filename).slice(1),
+        summary: f?.summary ?? null,
+        createdAt: entry.ts ? new Date(entry.ts).toISOString() : null,
+        chatId: chatId,
+      });
     }
-  } catch { /* área sin chats */ }
+    }
+  }
 
   return [...found.values()]
     .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))

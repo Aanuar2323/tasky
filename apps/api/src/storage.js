@@ -179,7 +179,18 @@ Estas reglas aplican SOLO cuando se trabaja en esta área.
  *
  * @param {string} root - Ruta raíz del proyecto
  */
-export async function ensureProjectScaffold(root) {
+export function initialProjectCatalog() {
+  return {
+    areas: [
+      { id: 'a1', name: 'Area #1', chats: [{ id: 'c1', name: 'Chat 1' }], activeChatId: 'c1' },
+      { id: 'a2', name: 'Area 2', chats: [{ id: 'c1', name: 'Chat 1' }], activeChatId: 'c1' },
+      { id: 'a3', name: 'Area 3', chats: [{ id: 'c1', name: 'Chat 1' }], activeChatId: 'c1' },
+    ],
+    activeAreaId: 'a1',
+  };
+}
+
+export async function ensureProjectScaffold(root, { catalog } = {}) {
   // Crear todas las carpetas necesarias (recursive: true no falla si ya existen)
   await fs.mkdir(root, { recursive: true });
   await fs.mkdir(path.join(root, 'info'), { recursive: true });
@@ -202,21 +213,18 @@ export async function ensureProjectScaffold(root) {
     );
   }
 
-  // Crear areas.json por defecto con 3 áreas y 1 chat cada una (solo si no existe)
   const areasPath = path.join(root, 'info', 'areas.json');
-  try {
-    await fs.access(areasPath);
-  } catch {
-    const initial = {
-      areas: [
-        { id: 'a1', name: 'Area #1', chats: [{ id: 'c1', name: 'Chat 1' }], activeChatId: 'c1' },
-        { id: 'a2', name: 'Area 2', chats: [{ id: 'c1', name: 'Chat 1' }], activeChatId: 'c1' },
-        { id: 'a3', name: 'Area 3', chats: [{ id: 'c1', name: 'Chat 1' }], activeChatId: 'c1' },
-      ],
-      activeAreaId: 'a1',
-    };
-    await fs.writeFile(areasPath, JSON.stringify(initial, null, 2), 'utf8');
+  if (catalog === undefined) {
+    try {
+      await fs.access(areasPath);
+    } catch {
+      await fs.writeFile(areasPath, JSON.stringify(initialProjectCatalog(), null, 2), 'utf8');
+    }
+    try {
+      catalog = JSON.parse(await fs.readFile(areasPath, 'utf8'));
+    } catch { /* El catálogo local puede estar malformado. */ }
   }
+  const areas = Array.isArray(catalog?.areas) ? catalog.areas.filter((area) => isValidId(area?.id)) : [];
 
   // ── AI layered instructions scaffold ─────────────────────
   await fs.mkdir(path.join(root, 'ai', 'layer1'), { recursive: true });
@@ -258,9 +266,6 @@ export async function ensureProjectScaffold(root) {
 
   // Crear/asegurar carpetas de área y summary.md por cada área existente
   try {
-    const raw = await fs.readFile(areasPath, 'utf8');
-    const parsed = JSON.parse(raw);
-    const areas = Array.isArray(parsed?.areas) ? parsed.areas : [];
     for (const area of areas) {
       const areaDir = path.join(root, 'ai', 'layer2', 'areas', area.id);
       await fs.mkdir(areaDir, { recursive: true });
@@ -291,9 +296,6 @@ export async function ensureProjectScaffold(root) {
 
   // Crear history/areas/{areaId}/files/ para cada área existente
   try {
-    const raw = await fs.readFile(areasPath, 'utf8');
-    const parsed = JSON.parse(raw);
-    const areas = Array.isArray(parsed?.areas) ? parsed.areas : [];
     for (const area of areas) {
       await fs.mkdir(path.join(root, 'history', 'areas', area.id, 'files'), { recursive: true });
     }

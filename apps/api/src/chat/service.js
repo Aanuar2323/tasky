@@ -16,6 +16,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { nanoid } from 'nanoid';
+import { syncWorkspace } from '../persistence/workspace.js';
 import { safeJoin, saveUploadedFile } from '../storage.js';
 import { getActive, isConfigured } from '../llm/providers.js';
 import { getModelProfile, resolveReasoningEffort } from '../llm/capabilities.js';
@@ -269,6 +270,7 @@ export async function runChat({ root, areaId, chatId, areas, userText = '', uplo
       saved.push(await saveUploadedFile(root, `files/uploads/${areaId}/${chatId}`, f.originalname ?? f.name, f.buffer, f.mimetype));
     }
     userEntry = { id: nanoid(12), ts: Date.now(), role: 'user', content: userText, ...(saved.length ? { attachments: saved } : {}) };
+    if (uploads?.length) await syncWorkspace(root);
     await appendChatEntry(root, areaId, chatId, userEntry);
   }
 
@@ -432,6 +434,7 @@ export async function runChat({ root, areaId, chatId, areas, userText = '', uplo
       usage,
       ...(warnings.length ? { warnings } : {}),
     };
+    await syncWorkspace(root);
     await appendChatEntry(root, areaId, chatId, record);
     emit('done', { message: record });
 
@@ -449,7 +452,8 @@ export async function runChat({ root, areaId, chatId, areas, userText = '', uplo
     if (err?.kind === 'aborted') {
       if (partial || files.length) {
         const record = { ...base, content: partial, stopped: true };
-        await appendChatEntry(root, areaId, chatId, record).catch(() => {});
+        await syncWorkspace(root);
+        await appendChatEntry(root, areaId, chatId, record);
         emit('done', { message: record });
         return record;
       }
@@ -457,7 +461,10 @@ export async function runChat({ root, areaId, chatId, areas, userText = '', uplo
     }
     const human = humanizeError(err);
     const record = { ...base, content: partial, error: human };
-    await appendChatEntry(root, areaId, chatId, record).catch(() => {});
+    if (err?.code !== 'TASKY_CHAT_STORAGE_UNAVAILABLE') {
+      await syncWorkspace(root);
+      await appendChatEntry(root, areaId, chatId, record).catch(() => {});
+    }
     console.warn(`[CHAT] error kind=${err?.kind ?? 'unknown'} status=${err?.status ?? '-'} ${String(err?.message ?? err).slice(0, 200)}`);
     emit('error', { error: human, kind: err?.kind ?? 'unknown', retriable: human.retriable, message: record });
     throw err;

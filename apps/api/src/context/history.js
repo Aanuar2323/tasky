@@ -1,5 +1,5 @@
 /**
- * context/history.js — Historial del chat (fuente de verdad: el .jsonl).
+ * context/history.js — Historial del chat (archivo local o Supabase).
  *
  *  - Convierte entradas persistidas en mensajes para el modelo, con notas de
  *    archivos generados (ruta incluida, para que pueda leerlos/editarlos).
@@ -11,7 +11,8 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { safeJoin } from '../storage.js';
+import { deletePath, safeJoin } from '../storage.js';
+import { getRemoteChat, remoteChatEnabled } from '../persistence/supabase-chat.js';
 import { estimateMessagesTokens, truncateToTokens } from './budget.js';
 
 export function chatLogRel(areaId, chatId) {
@@ -23,6 +24,7 @@ function summaryRel(areaId, chatId) {
 }
 
 export async function readChatLog(root, areaId, chatId) {
+  if (remoteChatEnabled()) return (await getRemoteChat().read(root, areaId, chatId)).entries;
   let raw;
   try {
     raw = await fs.readFile(safeJoin(root, chatLogRel(areaId, chatId)), 'utf8');
@@ -41,12 +43,13 @@ export async function readChatLog(root, areaId, chatId) {
 }
 
 export async function appendChatEntry(root, areaId, chatId, entry) {
+  if (remoteChatEnabled()) return getRemoteChat().append(root, areaId, chatId, entry);
   const abs = safeJoin(root, chatLogRel(areaId, chatId));
   await fs.mkdir(path.dirname(abs), { recursive: true });
   await fs.appendFile(abs, `${JSON.stringify(entry)}\n`, 'utf8');
 }
 
-export async function rewriteChatLog(root, areaId, chatId, entries) {
+async function rewriteChatLog(root, areaId, chatId, entries) {
   const abs = safeJoin(root, chatLogRel(areaId, chatId));
   await fs.mkdir(path.dirname(abs), { recursive: true });
   const tmp = `${abs}.tmp`;
@@ -59,6 +62,7 @@ export async function rewriteChatLog(root, areaId, chatId, entries) {
  * @returns {Promise<{lastUser: object|null, removed: number}>}
  */
 export async function truncateAfterLastUser(root, areaId, chatId) {
+  if (remoteChatEnabled()) return getRemoteChat().truncate(root, areaId, chatId);
   const entries = await readChatLog(root, areaId, chatId);
   let idx = -1;
   for (let i = entries.length - 1; i >= 0; i -= 1) {
@@ -136,6 +140,7 @@ export function fitHistory(messages, budgetTokens) {
 }
 
 export async function loadSummary(root, areaId, chatId) {
+  if (remoteChatEnabled()) return (await getRemoteChat().read(root, areaId, chatId)).summary;
   try {
     const obj = JSON.parse(await fs.readFile(safeJoin(root, summaryRel(areaId, chatId)), 'utf8'));
     return obj && typeof obj.text === 'string' ? obj : null;
@@ -145,7 +150,29 @@ export async function loadSummary(root, areaId, chatId) {
 }
 
 export async function saveSummary(root, areaId, chatId, { uptoTs, text }) {
+  const summary = { uptoTs, text, updatedAt: new Date().toISOString() };
+  if (remoteChatEnabled()) return getRemoteChat().saveSummary(root, areaId, chatId, summary);
   const abs = safeJoin(root, summaryRel(areaId, chatId));
   await fs.mkdir(path.dirname(abs), { recursive: true });
-  await fs.writeFile(abs, JSON.stringify({ uptoTs, text, updatedAt: new Date().toISOString() }), 'utf8');
+  await fs.writeFile(abs, JSON.stringify(summary), 'utf8');
+}
+
+export async function listAreaChatLogs(root, areaId) {
+  if (remoteChatEnabled()) return getRemoteChat().list(root, areaId);
+  const dir = safeJoin(root, `chat/areas/${areaId}`);
+  const names = await fs.readdir(dir).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+    return [];
+  });
+  return Promise.all(names.filter((name) => name.endsWith('.jsonl')).map(async (name) => {
+    const chatId = name.slice(0, -6);
+    return { chatId, entries: await readChatLog(root, areaId, chatId) };
+  }));
+}
+
+export async function deleteChatHistory(root, areaId, chatId) {
+  if (remoteChatEnabled()) return getRemoteChat().remove(root, areaId, chatId);
+  if (chatId === undefined) return deletePath(root, `chat/areas/${areaId}`);
+  await deletePath(root, chatLogRel(areaId, chatId));
+  await deletePath(root, summaryRel(areaId, chatId));
 }
