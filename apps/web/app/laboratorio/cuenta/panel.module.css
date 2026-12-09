@@ -1,0 +1,10 @@
+.panel { box-sizing: border-box; width: min(100%, 32rem); margin: 4vh auto; padding: 1.5rem; background: white; color: #172434; font-family: system-ui, sans-serif; }
+.panel h1 { font-size: clamp(1.6rem, 5vw, 2.4rem); margin-bottom: 1.25rem; }
+.panel form, .panel label, .panel nav { display: grid; gap: .6rem; margin: .75rem 0; }
+.panel input, .panel select, .panel button { padding: .7rem; min-height: 44px; border: 1px solid #687688; border-radius: 4px; font: inherit; width: 100%; }
+.panel button { background: #173e53; color: white; cursor: pointer; }
+.panel a { color: #154766; text-decoration: underline; padding: .5rem 0; }
+.panel :focus-visible { outline: 3px solid #007da3; outline-offset: 2px; }
+
+.panel section { overflow-wrap: anywhere; }
+.panel section ul { padding-inline-start: 1rem; }
