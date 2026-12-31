@@ -7,6 +7,9 @@ apps/api/.env
 
 # local storage
 storage/
+# Go source package (runtime storage remains excluded).
+!apps/api-go/internal/storage/
+!apps/api-go/internal/storage/*.go
 
 # build
 apps/web/dist/
