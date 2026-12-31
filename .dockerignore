@@ -13,6 +13,9 @@ build
 .git
 .gitignore
 storage/
+# Keep Go source package; runtime storage remains excluded.
+!apps/api-go/internal/storage/
+!apps/api-go/internal/storage/**
 **/tests
 **/tsconfig.tsbuildinfo
 **/next-env.d.ts
