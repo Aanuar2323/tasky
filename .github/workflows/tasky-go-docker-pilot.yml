@@ -1,0 +1,36 @@
+name: Tasky Go Docker pilot
+on:
+  push:
+    branches:
+      - 'dot/backend-go'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tasky-go-docker-pilot-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  docker-smoke:
+    if: github.ref == 'refs/heads/dot/backend-go'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build experimental image (no production credentials)
+        run: docker build --target go-pilot -f docker/Dockerfile -t tasky:go-pilot .
+      - name: Install isolated Chromium test dependencies
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tasky-browser" --no-audit --no-fund playwright-core@1.66.1
+          "$RUNNER_TEMP/tasky-browser/node_modules/.bin/playwright-core" install --with-deps chromium
+      - name: Browser smoke test against synthetic services
+        env:
+          TASKY_QA_GO_IMAGE: tasky:go-pilot
+        run: |
+          export TASKY_QA_PLAYWRIGHT_MODULE="$RUNNER_TEMP/tasky-browser/node_modules/playwright-core"
+          export TASKY_QA_CHROME="$(node -p 'require(process.env.TASKY_QA_PLAYWRIGHT_MODULE).chromium.executablePath()')"
+          python3 apps/api-go/qa/browser-smoke.py

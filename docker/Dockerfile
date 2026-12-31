@@ -93,3 +93,24 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "/usr/local/bin/entrypoint.mjs"]
+
+# Experimental Go backend: explicitly selected with --target go-pilot.
+# The default runtime below continues to run the original Node backend.
+FROM golang:1.27.5-bookworm AS go-builder
+WORKDIR /src
+COPY apps/api-go/go.mod apps/api-go/go.sum ./
+RUN go mod download
+COPY apps/api-go ./
+RUN CGO_ENABLED=0 go build -trimpath -o /out/tasky-api ./cmd/tasky-api \
+    && CGO_ENABLED=0 go build -trimpath -o /out/tasky-import ./cmd/tasky-import
+
+FROM runtime AS go-pilot
+COPY --from=go-builder /out/tasky-api /usr/local/bin/tasky-api
+COPY --from=go-builder /out/tasky-import /usr/local/bin/tasky-import
+ENV TASKY_GO_EXPERIMENTAL=1 \
+    TASKY_IN_DOCKER=1 \
+    TASKY_DOCENGINE_CLI=/app/apps/api/docengine/cli.py \
+    TASKY_API_BIND_HOST=127.0.0.1 \
+    HOSTNAME=127.0.0.1
+
+FROM runtime AS default

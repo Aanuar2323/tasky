@@ -1,0 +1,28 @@
+# Linux local lab only. Do not run simultaneously with the legacy API.
+# A separate env file and credential volume avoid using the real workspace.
+name: tasky-go-pilot
+services:
+  tasky-go-pilot:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: go-pilot
+      args:
+        NEXT_PUBLIC_API_BASE_URL: http://localhost:8787
+    image: tasky:go-pilot
+    network_mode: host
+    env_file:
+      - ./apps/api/.env.go-pilot
+    environment:
+      TASKY_GO_EXPERIMENTAL: "1"
+      TASKY_CHAT_STORAGE: supabase
+      TASKY_API_BIND_HOST: 127.0.0.1
+      TASKY_DOCENGINE_CLI: /app/apps/api/docengine/cli.py
+      STORAGE_ROOT: /app/storage
+      PORT: "8787"
+      WEB_PORT: "3000"
+      CORS_ORIGIN: http://localhost:3000
+    volumes:
+      - go-pilot-credentials:/app/storage
+volumes:
+  go-pilot-credentials:

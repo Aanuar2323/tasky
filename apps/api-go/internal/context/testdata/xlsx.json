@@ -1,0 +1,50 @@
+{
+  "preview": {
+    "kind": "sheets",
+    "sheets": [
+      {
+        "name": "Ventas",
+        "rows": [
+          [
+            "Ventas Q3",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "Región",
+            "Julio",
+            "Margen",
+            "Cierre",
+            "Precio"
+          ],
+          [
+            "Centro",
+            "3.900.000",
+            "12,5%",
+            "31/07/2026",
+            "$1.250,50"
+          ],
+          [
+            "Norte",
+            "2.100.000",
+            "8%",
+            "31/07/2026",
+            "$980"
+          ],
+          [
+            "Total",
+            "6.000.000",
+            "20,5%",
+            "",
+            "$2.230,50"
+          ]
+        ],
+        "totalRows": 5,
+        "truncated": false
+      }
+    ]
+  },
+  "text": "[Hoja: Ventas]\nVentas Q3\nRegión\tJulio\tMargen\tCierre\tPrecio\nCentro\t3900000\t12.5%\t2026-07-31\t1250.5\nNorte\t2100000\t8%\t2026-07-31\t980\nTotal\t=SUM(B4:B5)\t=SUM(C4:C5)\t\t=SUM(E4:E5)"
+}

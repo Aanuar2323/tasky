@@ -73,11 +73,12 @@ function shutdown(signal) {
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
-console.log('[entrypoint] starting api...');
+const goPilot = process.env.TASKY_GO_EXPERIMENTAL === '1';
+console.log('[entrypoint] starting ' + (goPilot ? 'experimental Go' : 'Node') + ' api...');
 start(
   'api',
-  'node',
-  ['apps/api/src/index.js'],
+  goPilot ? '/usr/local/bin/tasky-api' : 'node',
+  goPilot ? [] : ['apps/api/src/index.js'],
   '/app',
   {
     NODE_ENV: process.env.NODE_ENV || 'production',
@@ -96,7 +97,7 @@ start(
   {
     NODE_ENV: process.env.NODE_ENV || 'production',
     PORT: process.env.WEB_PORT || '3000',
-    HOSTNAME: '0.0.0.0',
+    HOSTNAME: goPilot ? '127.0.0.1' : '0.0.0.0',
     NEXT_PUBLIC_API_BASE_URL: process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8787',
   }
 );

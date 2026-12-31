@@ -1,0 +1,8 @@
+{
+  "preview": {
+    "kind": "markdown",
+    "markdown": "# Informe Q3\n\n## Resumen\n\nTexto **clave** y *matiz*.\n\n| Región | Ventas |\n| --- | ---: |\n| Centro | $ 12.450.000 |\n| Norte | $ 6.180.000 |\n\n- Punto uno\n- Punto dos",
+    "truncated": false
+  },
+  "text": "Informe Q3\n\nResumen\n\nTexto clave y matiz.\n\nRegión\n\nVentas\n\nCentro\n\n$ 12.450.000\n\nNorte\n\n$ 6.180.000\n\nPunto uno\n\nPunto dos"
+}

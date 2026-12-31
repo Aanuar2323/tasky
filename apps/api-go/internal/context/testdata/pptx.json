@@ -1,0 +1,23 @@
+{
+  "preview": {
+    "kind": "slides",
+    "slides": [
+      {
+        "index": 1,
+        "title": "Plan",
+        "lines": [
+          "Q4"
+        ]
+      },
+      {
+        "index": 2,
+        "title": "Objetivos",
+        "lines": [
+          "Crecer",
+          "Ahorrar"
+        ]
+      }
+    ]
+  },
+  "text": "[Slide 1]\nPlan\nQ4\n\n[Slide 2]\nObjetivos\nCrecer\nAhorrar"
+}

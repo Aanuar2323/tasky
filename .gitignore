@@ -20,3 +20,6 @@ __pycache__/
 AGENTS.md
 # Supabase CLI local state
 supabase/.temp/
+
+# Go migration disposable pilot credentials
+/apps/api/.env.go-pilot
